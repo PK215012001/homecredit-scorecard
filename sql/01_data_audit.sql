@@ -1,11 +1,11 @@
-/* checking whether primary keys are unique or not, are there any nulls in primary keys and total_rows should match with unique rows*/
+--checking whether primary keys are unique or not, are there any nulls in primary keys and total_rows should match with unique rows
 
 SELECT 	'application_train' as table_name,
 		count(*) as total_rows,
 		count(distinct t.SK_ID_CURR) as unique_rows,
-		/* calcualtng null values*/
+		--calcualtng null values
 		sum(case when t.SK_ID_CURR is null then 1 else 0 end) as null_rows,
-		/* calcualting duplicate values(non null values - unique values)*/
+		--calcualting duplicate values(non null values - unique values)
 		(count(t.SK_ID_CURR) - count(distinct t.SK_ID_CURR)) as duplicate_rows
 from main.application_train t
 union all
@@ -39,7 +39,7 @@ from main.previous_application b
 union all
 select 'bureau_balance' as table_name,
 		count(*) as total_rows,
-		/* calcualting unique values for two primary key combinations*/
+		--calcualting unique values for two column primary key
 		(select count(*) 
 		from (select distinct b.sk_id_bureau, b.months_balance 
 				from main.bureau_balance b 
@@ -47,7 +47,7 @@ select 'bureau_balance' as table_name,
 				and b.MONTHS_BALANCE is not null)d 
 		) as unique_rows,
 		sum(case when b.sk_id_bureau is null or b.months_balance is null then 1 else 0 end) as null_rows,
-		/* calcualting duplicate rows for 2 primary combination keys*/
+		--calcualting duplicate rows for 2 primary combination keys
 		(sum(case when b.sk_id_bureau is not null and b.months_balance is not null then 1 else 0 end)) - 
 		(
 			select count(*) 
@@ -103,15 +103,14 @@ select  'credit_card_balance' as table_name,
 from main.credit_card_balance ccb
 ;
 
-/* since installment_payments doesn't have any primary keys, just checking for null values in it*/
+--since installment_payments doesn't have any primary keys, just checking for null values in it
 select count(*) as null_count
 from main.installments_payments ip
 where ip.SK_ID_CURR is null
 or ip.SK_ID_PREV is null
 ;
 
-
-/* sanity checking in training data mainly for target variable whether any nulls or unwanted values and default baseline rate*/
+--sanity checking in training data mainly for target variable whether any nulls or unwanted values and default baseline rate
 select count(*) as total_rows,
 	   sum(case when t."TARGET" is null then 1 else 0 end) as null_targets,
 	   sum(case when t."TARGET" not in (0, 1) then 1 else 0 end) as invalid_targets,
@@ -120,8 +119,7 @@ select count(*) as total_rows,
 from main.application_train t
 ;
 
-
-/* sanity checking in sample_submission data same for target variables*/
+--sanity checking in sample_submission data same for target variables
 select count(*) as total_rows,
 	   sum(case when ss."TARGET" is null then 1 else 0 end) as null_targets,
 	   sum(case when ss."TARGET" < 0 or ss."TARGET" > 1 then 1 else 0 end) as invalid_targets
@@ -129,31 +127,31 @@ from main.sample_submission ss
 ;
 
 
-/* summarising all the columns in application table for overall view*/
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+--summarising all the columns in application table for overall view
 create or replace temp table application_train_summary as
 summarize
 select * from main.application_train
 ;
 
-
-/* getting null valued columns */
+--getting null valued columns
 select column_name, null_percentage from application_train_summary
 where null_percentage > 0
 order by null_percentage desc
 ;
 
-/* only looking at the columns which have null_percentage >20 to decide whether to remove them or not */
+--only looking at the columns which have null_percentage >20 to decide whether to remove them or not 
 select column_name, null_percentage from application_train_summary
 where null_percentage > 20
 order by null_percentage desc
 ;
 
-
-/* in the highly nulled columns except OCCUPATION_TYPE, EXT_SOURCE_1, OWN_CAR_AGE remaining all columns are giving the same amount of info only, now it leaves us with remaining 47 
- * house realted columns we can remove
- * But before removing them we will see whether having house_info and not having house_info anyhow effects the default rate with the help of one column APARTMENTS_AVG
- * Because all remaining columns are nearly the same type only
- */
+-- in the highly nulled columns except OCCUPATION_TYPE, EXT_SOURCE_1, OWN_CAR_AGE remaining all columns are giving the same amount of info only, now it leaves us with remaining 47 
+-- house realted columns we can remove
+-- But before removing them we will see whether having house_info and not having house_info anyhow effects the default rate with the help of one column APARTMENTS_AVG
+-- Because all remaining columns are nearly the same type only
 
 select (case when t.APARTMENTS_AVG is not null then 1 else 0 end) as is_house_info,
 		count(*) as total_rows,
@@ -162,38 +160,524 @@ from main.application_train t
 group by 1
 ;
 
-/* we can observe from above that there is a considerable amount of difference in default rate for both housing data provided rows and not provided rows, so we will not blindly 
- * delete them instead we will just use this is_house_info column as the new column and delete all remaining columns*/
+-- we can observe from above that there is a considerable amount of difference in default rate for both housing data provided rows and not provided rows, so we will not blindly 
+-- delete them instead we will just use this is_house_info column as the new column and delete all remaining columns*/
 
-
-select * from "temp".main.application_train_summary ats
-;
-
-select * from main.application_train t 
-;
-
-/* checking anamolities in categorical variables */
+--checking anamolities in categorical variables
 select ats.column_name, ats.approx_unique, ats.min , ats.max 
 from "temp".main.application_train_summary ats
 where ats.column_type = 'VARCHAR'
 ;
 
-/* in CODE_GENDER,  ORGANIZATION_TYPE there are sentinal values, checking their percentage*/
-select  round((sum(case when CODE_GENDER = 'XNA' then 1 else 0 end) / count(*)) * 100, 2) as unknown_gender_pct,
-		round((sum(case when ORGANIZATION_TYPE = 'XNA' then 1 else 0 end) / count(*)) * 100, 2) as unknown_org_pct
-from main.application_train
+
+-- checking all sub categories inside categories
+select 'NAME_CONTRACT_TYPE' as category,
+		t.NAME_CONTRACT_TYPE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.NAME_CONTRACT_TYPE
+union all
+select 'CODE_GENDER' as category,
+		t.CODE_GENDER as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.CODE_GENDER
+union all
+select 'FLAG_OWN_CAR' as category,
+		t.FLAG_OWN_CAR as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.FLAG_OWN_CAR
+union all
+select 'FLAG_OWN_REALTY' as category,
+		t.FLAG_OWN_REALTY as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.FLAG_OWN_REALTY
+union all
+select 'NAME_TYPE_SUITE' as category,
+		t.NAME_TYPE_SUITE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.NAME_TYPE_SUITE
+union all
+select 'NAME_INCOME_TYPE' as category,
+		t.NAME_INCOME_TYPE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.NAME_INCOME_TYPE
+union all
+select 'NAME_EDUCATION_TYPE' as category,
+		t.NAME_EDUCATION_TYPE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.NAME_EDUCATION_TYPE
+union all
+select 'NAME_FAMILY_STATUS' as category,
+		t.NAME_FAMILY_STATUS as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.NAME_FAMILY_STATUS
+union all
+select 'NAME_HOUSING_TYPE' as category,
+		t.NAME_HOUSING_TYPE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.NAME_HOUSING_TYPE
+union all
+select 'OCCUPATION_TYPE' as category,
+		t.OCCUPATION_TYPE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.OCCUPATION_TYPE
+union all
+select 'WEEKDAY_APPR_PROCESS_START' as category,
+		t.WEEKDAY_APPR_PROCESS_START as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.WEEKDAY_APPR_PROCESS_START
+union all
+select 'ORGANIZATION_TYPE' as category,
+		t.ORGANIZATION_TYPE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.ORGANIZATION_TYPE
+union all
+select 'FONDKAPREMONT_MODE' as category,
+		t.FONDKAPREMONT_MODE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.FONDKAPREMONT_MODE
+union all
+select 'HOUSETYPE_MODE' as category,
+		t.HOUSETYPE_MODE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.HOUSETYPE_MODE
+union all
+select 'WALLSMATERIAL_MODE' as category,
+		t.WALLSMATERIAL_MODE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.application_train t 
+group by t.WALLSMATERIAL_MODE
+order by category, pct desc
 ;
 
-/* from above gender where xna are very very low, so we can safely remove those rows for better purposes*/
+-- shortcut for above
+select category,
+	   sub_category,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by category), 2) as pct
+from main.application_train
+unpivot include nulls(
+	sub_category
+	FOR category in (
+		NAME_CONTRACT_TYPE,
+		CODE_GENDER,
+		FLAG_OWN_CAR,
+		FLAG_OWN_REALTY,
+		NAME_TYPE_SUITE,
+		NAME_INCOME_TYPE,
+		NAME_EDUCATION_TYPE,
+		NAME_FAMILY_STATUS,
+		NAME_HOUSING_TYPE,
+		OCCUPATION_TYPE,
+		WEEKDAY_APPR_PROCESS_START,
+		ORGANIZATION_TYPE,
+		FONDKAPREMONT_MODE,
+		HOUSETYPE_MODE,
+		WALLSMATERIAL_MODE
+	)
+)
+group by category, sub_category
+order by category, total_rows desc
+;
 
-/* checking for numerical columns*/
-/* checking anamolities in categorical variables */
-select *
+-- in CODE_GENDER,  ORGANIZATION_TYPE there are sentinal values
+-- from above gender where xna are very very low, so we can safely remove those rows for better purposes
+
+-- checking for numerical columns
+select ats.column_name, ats.min , ats.q25, ats.q50, ats.q75, ats.max, ats.approx_unique, ats.null_percentage 
 from "temp".main.application_train_summary ats
 where ats.column_type <> 'VARCHAR'
 ;
 
+-- DAYS_EMPLOYED has sentinal values
+select round(avg(case when t.DAYS_EMPLOYED = 365243 then 1 else 0 end) * 100, 2) as sentinal_pct
+from main.application_train t 
+;
 
+-- days_employed has nearly 18% sentinal values, we will see the baseline_default rate
+select (case when t.DAYS_EMPLOYED = 365243 then 'sentinal' else 'normal' end) as emplyment_flag,
+		count(*) as total_loans,
+		round(avg(t."TARGET") * 100, 2) as default_rate
+from main.application_train t
+group by 1
+;
+-- both grps have considerable default rate so can't able to delete all sentianl rows
+
+-- outliers checking
+select * from "temp".main.application_train_summary where column_type <> 'VARCHAR'
+;
+
+-- changing q25 and q75 to ints to find IQR for identifying outliers
+ALTER TABLE "temp".main.application_train_summary
+ALTER COLUMN q25 SET DATA TYPE INTEGER
+;
+
+ALTER TABLE "temp".main.application_train_summary
+ALTER COLUMN q75 SET DATA TYPE INTEGER
+;
+
+-- outlier count
+with base as(
+select column_name,
+	   (q25 - 1.5 * (q75 - q25)) as lower_bound,
+	   (q75 + 1.5 * (q75 - q25)) as upper_bound
+from "temp".main.application_train_summary
+where column_type <> 'VARCHAR'
+),
+base2 as (
+select column_name,
+	   column_value
+from main.application_train
+unpivot include nulls (
+column_value 
+for column_name in(
+	CNT_CHILDREN,
+	AMT_INCOME_TOTAL,
+	AMT_CREDIT,
+	AMT_ANNUITY,
+	AMT_GOODS_PRICE,
+	REGION_POPULATION_RELATIVE,
+	DAYS_BIRTH,
+	DAYS_EMPLOYED,
+	DAYS_REGISTRATION,
+	DAYS_ID_PUBLISH,
+	OWN_CAR_AGE,
+	EXT_SOURCE_1,
+	EXT_SOURCE_2,
+	EXT_SOURCE_3,
+	APARTMENTS_AVG,
+	AMT_REQ_CREDIT_BUREAU_HOUR,
+	AMT_REQ_CREDIT_BUREAU_DAY,
+	AMT_REQ_CREDIT_BUREAU_WEEK,
+	AMT_REQ_CREDIT_BUREAU_MON,
+	AMT_REQ_CREDIT_BUREAU_QRT,
+	AMT_REQ_CREDIT_BUREAU_YEAR
+				)
+	)
+),
+base3 as (
+select b.column_name,
+	   b.column_value,
+	   b2.lower_bound,
+	   b2.upper_bound
+from base2 b
+left join base b2
+on b.column_name = b2.column_name
+)
+select column_name,
+	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
+	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
+from base3
+group by base3.column_name 
+order by outlier_count desc
+;
+
+-- wrong outlier values showing for 
+select * from temp.main.application_train_summary
+;
+
+
+
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+--now the same overview mode for bureau data REGION_POPULATION_RELATIVE, APARTMENTS_AVG because in summary table the q25, 275 values are wrong
+create or replace temp table bureau_summary as
+summarize
+select * from main.bureau
+;
+
+
+select "Row", Description  from main.HomeCredit_columns_description 
+where "Table" = 'bureau.csv'
+;
+
+select * from main.bureau
+;
+
+-- getting null values
+select column_name,null_percentage
+from "temp".main.bureau_summary
+where null_percentage > 0
+order by null_percentage desc
+;
+--every null column here is important, will see later on ho to handle them
+
+-- seeing anaomlies in catgorical columns
+select column_name, min, max, approx_unique, null_percentage 
+from "temp".main.bureau_summary
+where column_type = 'VARCHAR'
+;
+
+--seeing subcategories inside each category column
+select 'CREDIT_ACTIVE' as category,
+		b.CREDIT_ACTIVE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.bureau b
+group by b.credit_active
+union all
+select 'CREDIT_CURRENCY' as category,
+		b.CREDIT_CURRENCY as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.bureau b
+group by b.CREDIT_CURRENCY
+union all
+select 'CREDIT_TYPE' as category,
+		b.CREDIT_TYPE as sub_category,
+		count(*) as total_rows,
+		round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.bureau b 
+group by b.CREDIT_TYPE
+order by category, pct desc
+;
+
+-- shortcut
+select category,
+	   sub_category,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by category), 2) as pct
+from (unpivot main.bureau
+		on
+			CREDIT_ACTIVE,
+			CREDIT_CURRENCY,
+			CREDIT_TYPE
+		INTO
+			NAME category
+			VALUE sub_category
+)
+group by category, sub_category
+order by category, pct desc
+;
+
+--No anamolies found for categorical columns
+
+-- now checking for numerical columns
+select * 
+from "temp".main.bureau_summary
+where column_type <> 'VARCHAR'
+;
+
+-- changing q25 and q75 to ints to find IQR for identifying outliers
+ALTER TABLE "temp".main.bureau_summary
+ALTER COLUMN q25 SET DATA TYPE INTEGER
+;
+
+ALTER TABLE "temp".main.bureau_summary
+ALTER COLUMN q75 SET DATA TYPE INTEGER
+;
+
+-- fidning outliers
+with base as(
+select column_name,
+	   q25 - 1.5 * (q75 - q25) as lower_bound,
+	   q75 + 1.5 * (q75 - q25) as upper_bound
+from "temp".main.bureau_summary
+where column_type <> 'VARCHAR'
+),
+wide_result as(
+select sum(case when b.DAYS_CREDIT < dc.lower_bound or b.DAYS_CREDIT > dc.upper_bound then 1 else 0 end) as DAYS_CREDIT_count,
+	   sum(case when b.CREDIT_DAY_OVERDUE < cdo.lower_bound or b.CREDIT_DAY_OVERDUE > cdo.upper_bound then 1 else 0 end) as CREDIT_DAY_OVERDUE_count,
+	   sum(case when b.DAYS_CREDIT_ENDDATE < dce.lower_bound or b.DAYS_CREDIT_ENDDATE > dce.upper_bound then 1 else 0 end) as DAYS_CREDIT_ENDDATE_count,
+	   sum(case when b.DAYS_ENDDATE_FACT < def.lower_bound or b.CREDIT_DAY_OVERDUE > def.upper_bound then 1 else 0 end) as DAYS_ENDDATE_FACT_count,
+	   sum(case when b.AMT_CREDIT_MAX_OVERDUE < acmo.lower_bound or b.AMT_CREDIT_MAX_OVERDUE > acmo.upper_bound then 1 else 0 end) as AMT_CREDIT_MAX_OVERDUE_count,
+	   sum(case when b.CNT_CREDIT_PROLONG < ccp.lower_bound or b.CNT_CREDIT_PROLONG > ccp.upper_bound then 1 else 0 end) as CNT_CREDIT_PROLONG_count,
+	   sum(case when b.AMT_CREDIT_SUM < acs.lower_bound or b.AMT_CREDIT_SUM > acs.upper_bound then 1 else 0 end) as AMT_CREDIT_SUM_count,
+	   sum(case when b.AMT_CREDIT_SUM_DEBT < acsd.lower_bound or b.AMT_CREDIT_SUM_DEBT > acsd.upper_bound then 1 else 0 end) as AMT_CREDIT_SUM_DEBT_count,
+	   sum(case when b.AMT_CREDIT_SUM_LIMIT < acsl.lower_bound or b.AMT_CREDIT_SUM_LIMIT > acsl.upper_bound then 1 else 0 end) as AMT_CREDIT_SUM_LIMIT_count,
+	   sum(case when b.AMT_CREDIT_SUM_OVERDUE < acso.lower_bound or b.AMT_CREDIT_SUM_OVERDUE > acso.upper_bound then 1 else 0 end) as AMT_CREDIT_SUM_OVERDUE_count,
+	   sum(case when b.DAYS_CREDIT_UPDATE < dcu.lower_bound or b.DAYS_CREDIT_UPDATE > dcu.upper_bound then 1 else 0 end) as DAYS_CREDIT_UPDATE_count,
+	   sum(case when b.AMT_ANNUITY < aa.lower_bound or b.AMT_ANNUITY > aa.upper_bound then 1 else 0 end) as AMT_ANNUITY_count
+from main.bureau b
+cross join (select lower_bound, upper_bound from base where column_name = 'DAYS_CREDIT') dc
+cross join (select lower_bound, upper_bound from base where column_name = 'CREDIT_DAY_OVERDUE') cdo
+cross join (select lower_bound, upper_bound from base where column_name = 'DAYS_CREDIT_ENDDATE') dce
+cross join (select lower_bound, upper_bound from base where column_name = 'DAYS_ENDDATE_FACT') def
+cross join (select lower_bound, upper_bound from base where column_name = 'AMT_CREDIT_MAX_OVERDUE') acmo
+cross join (select lower_bound, upper_bound from base where column_name = 'CNT_CREDIT_PROLONG') ccp
+cross join (select lower_bound, upper_bound from base where column_name = 'AMT_CREDIT_SUM') acs
+cross join (select lower_bound, upper_bound from base where column_name = 'AMT_CREDIT_SUM_DEBT') acsd
+cross join (select lower_bound, upper_bound from base where column_name = 'AMT_CREDIT_SUM_LIMIT') acsl
+cross join (select lower_bound, upper_bound from base where column_name = 'AMT_CREDIT_SUM_OVERDUE') acso
+cross join (select lower_bound, upper_bound from base where column_name = 'DAYS_CREDIT_UPDATE') dcu
+cross join (select lower_bound, upper_bound from base where column_name = 'AMT_ANNUITY') aa
+)
+select * from wide_result
+;
+
+
+-- another shortcut to do above
+with base as(
+select column_name,
+	   q25 - 1.5 * (q75 - q25) as lower_bound,
+	   q75 + 1.5 * (q75 - q25) as upper_bound
+from "temp".main.bureau_summary
+where column_type <> 'VARCHAR'
+),
+base2 as (
+select column_name,
+	   column_value
+from main.bureau
+unpivot include nulls (
+column_value 
+for column_name in(
+	DAYS_CREDIT,
+	CREDIT_DAY_OVERDUE,
+	DAYS_CREDIT_ENDDATE,
+	DAYS_ENDDATE_FACT,
+	AMT_CREDIT_MAX_OVERDUE,
+	CNT_CREDIT_PROLONG,
+	AMT_CREDIT_SUM,
+	AMT_CREDIT_SUM_DEBT,
+	AMT_CREDIT_SUM_LIMIT,
+	AMT_CREDIT_SUM_OVERDUE,
+	DAYS_CREDIT_UPDATE,
+	AMT_ANNUITY
+				)
+	)
+),
+base3 as (
+select b.column_name,
+	   b.column_value,
+	   b2.lower_bound,
+	   b2.upper_bound
+from base2 b
+left join base b2
+on b.column_name = b2.column_name
+)
+select column_name,
+	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
+	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
+from base3
+group by base3.column_name 
+order by outlier_count desc
+;
+select count(*) from main.bureau b 
+;
+
+-- checking anamolies in numerical data
+select * from "temp".main.bureau_summary
+where column_type <> 'VARCHAR'
+;
+
+--3 anamolies found
+-- DAYS_CREDIT_UPDATE - -41947, 372
+-- AMT_CREDIT_SUM_LIMIT - -586406.115
+-- AMT_CREDIT_SUM_DEBT - -4705600.32
+
+
+
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- doing the same for bureau_balance table
+
+select row,
+	   Description
+from main.HomeCredit_columns_description hccd
+where hccd."Table"  = 'bureau_balance.csv'
+;
+
+select * from bureau_balance
+;
+
+-- summarising all the columns once 
+create or replace temp table bureau_balance_summary as
+summarize
+select * from bureau_balance
+;
+
+select * from "temp".main.bureau_balance_summary
+;
+
+-- checking for anamolies in categorical columns
+select category,
+	   sub_category,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by category), 2) as pct
+from main.bureau_balance bb
+unpivot include nulls (
+sub_category 
+FOR category in (STATUS)
+)
+group by category, sub_category
+order by category, total_rows desc
+;
+
+-- An anamoly of X (status) meaning unknown present and is of 22%, will check default rate for this category in comaprison with known values
+
+-- no anamolies found in numerical columns also, just checking for outliers
+ALTER TABLE "temp".main.bureau_balance_summary
+ALTER COLUMN q25 SET DATA TYPE INTEGER
+;
+
+ALTER TABLE "temp".main.bureau_balance_summary
+ALTER COLUMN q75 SET DATA TYPE INTEGER
+;
+
+with base as(
+select column_name,
+	   (q25 - 1.5 * (q75 - q25)) as lower_bound,
+	   (q75 + 1.5 * (q75 - q25)) as upper_bound
+from temp.main.bureau_balance_summary
+where column_name = 'MONTHS_BALANCE'
+),
+base2 as(
+select column_name,
+	   column_value
+from main.bureau_balance
+unpivot include nulls(
+column_value
+for column_name in (MONTHS_BALANCE)
+	)
+),
+base3 as (
+select b.column_name,
+	   b.column_value,
+	   b1.lower_bound,
+	   b1.upper_bound
+from base2 b
+left join base b1
+on b.column_name = b1.column_name
+)
+select column_name,
+	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
+	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
+from base3
+group by column_name
+order by outlier_count desc
+;
+
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
 
