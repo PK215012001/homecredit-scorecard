@@ -393,6 +393,8 @@ left join base b2
 on b.column_name = b2.column_name
 )
 select column_name,
+	   MAX(lower_bound) as lower_bound,
+	   MAX(upper_bound) as upper_bound,
 	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
 	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
 from base3
@@ -575,6 +577,8 @@ left join base b2
 on b.column_name = b2.column_name
 )
 select column_name,
+		MAX(lower_bound) as lower_bound,
+	   MAX(upper_bound) as upper_bound,
 	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
 	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
 from base3
@@ -669,6 +673,8 @@ left join base b1
 on b.column_name = b1.column_name
 )
 select column_name,
+		MAX(lower_bound) as lower_bound,
+	   MAX(upper_bound) as upper_bound,
 	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
 	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
 from base3
@@ -679,6 +685,442 @@ order by outlier_count desc
 
 ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+
+-- doing same for credit card balance
+
+select row, hccd.Description  from main.HomeCredit_columns_description hccd
+where "Table" = 'credit_card_balance.csv'
+;
+
+select * from main.credit_card_balance ccb 
+where sk_id_prev = 2562384
+;
+
+
+create or replace temp table credit_card_balance_summary as
+summarize
+select * from main.credit_card_balance
+;
+
+
+
+select * from credit_card_balance_summary
+;
+
+
+-- getting an idea of null values
+select column_name,null_percentage
+from "temp".main.credit_card_balance_summary
+where null_percentage > 0
+order by null_percentage desc
+;
+
+-- null values in below columns all are actually zero but are null for some reason
+select * from main.credit_card_balance ccb
+where (AMT_DRAWINGS_ATM_CURRENT is NULL or AMT_DRAWINGS_POS_CURRENT is null or CNT_DRAWINGS_OTHER_CURRENT is null or CNT_DRAWINGS_POS_CURRENT is null 
+or AMT_DRAWINGS_OTHER_CURRENT is null or
+CNT_DRAWINGS_ATM_CURRENT is null)
+and AMT_DRAWINGS_CURRENT > 0
+;
+
+-- same goes for this AMT_PAYMENT_CURRENT also, it should be zero but got null instead
+select * from main.credit_card_balance ccb
+where AMT_PAYMENT_CURRENT is null
+and ccb.AMT_PAYMENT_TOTAL_CURRENT > 0
+;
+
+
+-- all the null values from below both columns are becuase of first month cycle of card can be replaced by zero
+select * from main.credit_card_balance ccb
+where AMT_INST_MIN_REGULARITY is null
+and ccb.CNT_INSTALMENT_MATURE_CUM is null
+;
+
+
+-- verdict : replace all null columns here with zeroes as thorugh checking has been done
+
+-- seeing anaomlies in catgorical columns
+select column_name, min, max, approx_unique, null_percentage 
+from "temp".main.credit_card_balance_summary
+where column_type = 'VARCHAR'
+;
+
+-- checking for anamolies in categorical columns
+select category,
+	   sub_category,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by category), 2) as pct
+from main.credit_card_balance ccb 
+unpivot include nulls (
+sub_category 
+FOR category in (NAME_CONTRACT_STATUS)
+)
+group by category, sub_category
+order by category, total_rows desc
+;
+-- no anamolies found in categorical columns
+
+-- checking for anamolies in numerical columns
+select column_name,
+	   min,
+	   q25,
+	   q50,
+	   q75,
+	   max,
+	   null_percentage
+from "temp".main.credit_card_balance_summary
+where column_type <> 'VARCHAR'
+;
+
+-- pecuilar cases
+select * from main.credit_card_balance ccb 
+where AMT_BALANCE = -420250.185
+;
+
+select * from main.credit_card_balance ccb 
+where AMT_DRAWINGS_ATM_CURRENT = -6827.31
+;
+
+select * from main.credit_card_balance ccb 
+where AMT_DRAWINGS_CURRENT = -6211.62
+;
+
+
+-- outlier count
+ALTER TABLE temp.main.credit_card_balance_summary
+ALTER COLUMN q25 set data type integer
+;
+
+ALTER TABLE temp.main.credit_card_balance_summary
+ALTER COLUMN q75 set data type integer
+;
+
+with base as(
+select column_name,
+	   (q25 - 1.5 * (q75 - q25)) as lower_bound,
+	   (q75 + 1.5 * (q75 - q25)) as upper_bound
+from "temp".main.credit_card_balance_summary
+where column_type <> 'VARCHAR'
+),
+base2 as(
+select column_name,
+	   column_value
+from main.credit_card_balance
+unpivot include nulls(
+column_value 
+for column_name in(
+	MONTHS_BALANCE,
+	AMT_BALANCE,
+	AMT_CREDIT_LIMIT_ACTUAL,
+	AMT_DRAWINGS_ATM_CURRENT,
+	AMT_DRAWINGS_CURRENT,
+	AMT_DRAWINGS_OTHER_CURRENT,
+	AMT_DRAWINGS_POS_CURRENT,
+	AMT_INST_MIN_REGULARITY,
+	AMT_PAYMENT_CURRENT,
+	AMT_PAYMENT_TOTAL_CURRENT,
+	AMT_RECEIVABLE_PRINCIPAL,
+	AMT_RECIVABLE,
+	AMT_TOTAL_RECEIVABLE,
+	CNT_DRAWINGS_ATM_CURRENT,
+	CNT_DRAWINGS_CURRENT,
+	CNT_DRAWINGS_OTHER_CURRENT,
+	CNT_DRAWINGS_POS_CURRENT,
+	CNT_INSTALMENT_MATURE_CUM,
+	SK_DPD,
+	SK_DPD_DEF)
+	)
+),
+base3 as(
+select b2.column_name,
+	   b2.column_value,
+	   b.lower_bound,
+	   b.upper_bound 
+from base2 b2
+left join base b
+on b.column_name = b2.column_name
+)
+select column_name,
+	   MAX(lower_bound) as lower_bound,
+	   MAX(upper_bound) as upper_bound,
+	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
+	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
+from base3
+group by column_name
+order by pct desc
+;
+
+
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+-- doing same for installment_payments
+
+select row, hccd.Description  
+from main.HomeCredit_columns_description hccd
+where hccd."Table" = 'installments_payments.csv'
+;
+
+select * from main.installments_payments ip
+;
+
+select * from main.installments_payments ip
+where ip.SK_ID_PREV = 1054186
+order by ip.NUM_INSTALMENT_NUMBER
+;
+
+
+create or replace temp table installments_payments_summary as
+summarize
+select * from main.installments_payments
+;
+
+
+
+select * from "temp".main.installments_payments_summary 
+;
+
+
+-- getting an idea of null values
+select column_name,null_percentage
+from "temp".main.installments_payments_summary
+where null_percentage > 0
+order by null_percentage desc
+;
+
+-- checking null values
+select *
+from main.installments_payments ip
+where ip.DAYS_ENTRY_PAYMENT is null
+;
+
+-- both DAYS_ENTRY_PAYMENT, AMT_PAYMENT are null for same rows meaning for that installment we don't have any details, maybe missed or unpaid installments
+
+-- seeing anaomlies in catgorical coulmns(None)
+
+-- finding outliers count
+-- outlier count
+ALTER TABLE temp.main.installments_payments_summary
+ALTER COLUMN q25 set data type integer
+;
+
+ALTER TABLE temp.main.installments_payments_summary
+ALTER COLUMN q75 set data type integer
+;
+
+with base as(
+select column_name,
+	   (q25 - 1.5 * (q75 - q25)) as lower_bound,
+	   (q75 + 1.5 * (q75 - q25)) as upper_bound
+from "temp".main.installments_payments_summary
+where column_type <> 'VARCHAR'
+),
+base2 as(
+select column_name,
+	   column_value
+from main.installments_payments ip 
+unpivot include nulls(
+column_value 
+for column_name in(
+	NUM_INSTALMENT_VERSION,
+	NUM_INSTALMENT_NUMBER,
+	DAYS_INSTALMENT,
+	DAYS_ENTRY_PAYMENT,
+	AMT_INSTALMENT,
+	AMT_PAYMENT)
+	)
+),
+base3 as(
+select b2.column_name,
+	   b2.column_value,
+	   b.lower_bound,
+	   b.upper_bound 
+from base2 b2
+left join base b
+on b.column_name = b2.column_name
+)
+select column_name,
+	   MAX(lower_bound) as lower_bound,
+	   MAX(upper_bound) as upper_bound,
+	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
+	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
+from base3
+group by column_name
+order by pct desc
+;
+
+select * from main.installments_payments ip 
+where ip.DAYS_ENTRY_PAYMENT < -3598.5
+;
+-- outlier found
+/*
+NUM_INSTALMENT_NUMBER : expected because credit cards have more no.of isntallemnts which skewes the data
+* AMT_PAYMENT, AMT_INSTALMENT : high ticket loans skews the data
+* NUM_INSTALMENT_VERSION : hgih stress signal because of possible more no.of restructures
+* DAYS_ENTRY_PAYMENT : pure garbage value
+*/
+
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+-- doing same for pos_cash_baalnce
+
+select row, hccd.Description  
+from main.HomeCredit_columns_description hccd
+where hccd."Table" = 'POS_CASH_balance.csv'
+;
+
+select * from main.POS_CASH_balance pcb 
+where pcb.SK_ID_PREV = 1803195
+order by MONTHS_BALANCE
+;
+
+create or replace temp table POS_CASH_balance_summary as
+summarize
+select * from main.POS_CASH_balance
+;
+
+
+
+select * from "temp".main.POS_CASH_balance_summary 
+;
+
+-- getting an idea of null values
+select column_name,null_percentage
+from "temp".main.POS_CASH_balance_summary
+where null_percentage > 0
+order by null_percentage desc
+;
+
+select * from main.POS_CASH_balance pcb
+where pcb.CNT_INSTALMENT is not null
+and pcb.CNT_INSTALMENT_FUTURE is NULL 
+;
+
+with base as(
+select pcb.SK_ID_PREV,
+	   pcb.MONTHS_BALANCE,
+	   pcb.CNT_INSTALMENT,
+	   pcb.CNT_INSTALMENT_FUTURE,
+	   pcb.NAME_CONTRACT_STATUS,
+	   row_number() over(partition by pcb.SK_ID_PREV order by pcb.MONTHS_BALANCE) as row_number
+from main.POS_CASH_balance pcb
+where pcb.SK_ID_PREV in (select pcb.SK_ID_PREV  from main.POS_CASH_balance pcb
+							where pcb.CNT_INSTALMENT is not null
+							and pcb.CNT_INSTALMENT_FUTURE is NULL 
+						) 
+)
+select * from base
+;
+
+/* Anamolies
+* both CNT_INSTALMENT, CNT_INSTALMENT_FUTURE are null:
+ * possibility is the status is not active except only one case (1531600: sk_id_prev for this even the status is active no info about cnt_installments maybe unknown)
+ * statuses for above are mainly approved, signed, returned to store
+ 
+ * CNT_INSTALMENT is null but CNT_INSTALMENT_FUTURE is not NULL this is where the contract is not active, maybe the credit just got signed or approved like that
+ * CNT_INSTALMENT is not null but CNT_INSTALMENT_FUTURE is NULL this is where the contract is not active, maybe the credit just got signed or approved like that or maybe 
+ * installment haven't started
+ */
+
+-- seeing anaomlies in catgorical columns
+select column_name, min, max, approx_unique, null_percentage 
+from "temp".main.pos_cash_balance_summary
+where column_type = 'VARCHAR'
+;
+
+-- checking for anamolies in categorical columns
+select category,
+	   sub_category,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by category), 2) as pct
+from main.POS_CASH_balance pcb  
+unpivot include nulls (
+sub_category 
+FOR category in (NAME_CONTRACT_STATUS)
+)
+group by category, sub_category
+order by category, total_rows desc
+;
+
+select * from main.POS_CASH_balance pcb
+where pcb.SK_ID_PREV = 1711630
+order by MONTHS_BALANCE
+;
+/* two cases: 1378042, 1711630 with NAME_CONTRACT_STATUS as XNA because same those 2 rows are for starting payments, the status can be replaced with approved or signed etc
+ */
+
+-- seeing anaomlies in numerical columns
+select column_name, min, q25, q50, q75, max, approx_unique, null_percentage 
+from "temp".main.pos_cash_balance_summary
+where column_type <> 'VARCHAR'
+;
+
+-- finding outliers count
+-- outlier count
+ALTER TABLE temp.main.pos_cash_balance_summary
+ALTER COLUMN q25 set data type integer
+;
+
+ALTER TABLE temp.main.pos_cash_balance_summary
+ALTER COLUMN q75 set data type integer
+;
+
+
+with base as(
+select column_name,
+	   (q25 - 1.5 * (q75 - q25)) as lower_bound,
+	   (q75 + 1.5 * (q75 - q25)) as upper_bound
+from "temp".main.pos_cash_balance_summary
+where column_type <> 'VARCHAR'
+),
+base2 as(
+select column_name,
+	   column_value
+from main.pos_cash_balance 
+unpivot include nulls(
+column_value 
+for column_name in(
+	MONTHS_BALANCE,
+	CNT_INSTALMENT,
+	CNT_INSTALMENT_FUTURE,
+	SK_DPD,
+	SK_DPD_DEF)
+	)
+),
+base3 as(
+select b2.column_name,
+	   b2.column_value,
+	   b.lower_bound,
+	   b.upper_bound 
+from base2 b2
+left join base b
+on b.column_name = b2.column_name
+)
+select column_name,
+	   MAX(lower_bound) as lower_bound,
+	   MAX(upper_bound) as upper_bound,
+	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
+	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
+from base3
+group by column_name
+order by pct desc
+;
+
+select * from main.POS_CASH_balance pcb
+where pcb.SK_DPD = 4231
+;
+/* outliers found
+ * CNT_INSTALMENT_FUTURE : expected because for large termed payments if we have the data back from a long time ago then this value will be high
+ * CNT_INSTALMENT : expected long termed payments can skew the data
+ * SK_DPD : expected but a useful column and we have to use domain knowledge to check which is danger and also based on the months_balance we will have even more
+ * info because -1 gives recent dpd and long time ago gives us max dpd
+ * same goes for SK_DPD_DEF
+*/
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
 
