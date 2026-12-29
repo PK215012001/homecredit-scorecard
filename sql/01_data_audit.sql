@@ -309,7 +309,6 @@ order by category, total_rows desc
 ;
 
 -- in CODE_GENDER,  ORGANIZATION_TYPE there are sentinal values
--- from above gender where xna are very very low, so we can safely remove those rows for better purposes
 
 -- checking for numerical columns
 select ats.column_name, ats.min , ats.q25, ats.q50, ats.q75, ats.max, ats.approx_unique, ats.null_percentage 
