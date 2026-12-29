@@ -151,7 +151,7 @@ order by null_percentage desc
 -- in the highly nulled columns except OCCUPATION_TYPE, EXT_SOURCE_1, OWN_CAR_AGE remaining all columns are giving the same amount of info only, now it leaves us with remaining 47 
 -- house realted columns we can remove
 -- But before removing them we will see whether having house_info and not having house_info anyhow effects the default rate with the help of one column APARTMENTS_AVG
--- Because all remaining columns are nearly the same type only
+-- Because all remaining columns are nearly providing the same info
 
 select (case when t.APARTMENTS_AVG is not null then 1 else 0 end) as is_house_info,
 		count(*) as total_rows,
@@ -402,7 +402,7 @@ group by base3.column_name
 order by outlier_count desc
 ;
 
--- wrong outlier values showing for 
+-- wrong outlier values showing for REGION_POPULATION_RELATIVE, APARTMENTS_AVG because in summary table the q25, 275 values are wrong, remaining outliers are expected
 select * from temp.main.application_train_summary
 ;
 
@@ -411,7 +411,7 @@ select * from temp.main.application_train_summary
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
---now the same overview mode for bureau data REGION_POPULATION_RELATIVE, APARTMENTS_AVG because in summary table the q25, 275 values are wrong
+--now the same overview mode for bureau data 
 create or replace temp table bureau_summary as
 summarize
 select * from main.bureau
@@ -1121,6 +1121,372 @@ where pcb.SK_DPD = 4231
 */
 
 ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+-- doing same for previous_applications
+
+select row, hccd.Description  
+from main.HomeCredit_columns_description hccd
+where hccd."Table" = 'previous_application.csv'
+;
+
+select * from main.previous_application pa
+where pa.SK_ID_CURR = 161591
+order by DAYS_DECISION 
+;
+
+create or replace temp table previous_application_summary as
+summarize
+select * from main.previous_application
+;
+
+SELECT * FROM "temp".main.previous_application_summary
+;
+
+-- getting an idea of null values
+select column_name,null_percentage
+from "temp".main.previous_application_summary
+where null_percentage > 0
+order by null_percentage desc
+;
+
+-- RATE_INTEREST_PRIVILEGED, RATE_INTEREST_PRIMARY - high null values(99%) -> removal is the only option
+
+select * from main.previous_application pa
+where pa.RATE_DOWN_PAYMENT is null
+and (pa.NAME_PORTFOLIO like '%POS%' or pa.NAME_CONTRACT_TYPE like '%POS%')
+;
+
+-- RATE_DOWN_PAYMENT, AMT_DOWN_PAYMENT(53.64%): structural missingness predominantly because of non consumer loans or pos loans. 
+-- A very minute(50 rows) falls under consumer loans also.
+
+select * from main.previous_application pa 
+where pa.NAME_TYPE_SUITE is NULL
+;
+
+-- NAME_TYPE_SUITE(49.12%) missing completely at random, not an important column, removal is best for scorecard
+
+select pa.NAME_CONTRACT_TYPE,
+	   round(100 * sum(case when pa.DAYS_TERMINATION is null then 1 else 0 end) / count(*), 2) as pct
+from main.previous_application pa
+where 1=1
+and pa.NAME_CONTRACT_STATUS = 'Approved'
+group by pa.NAME_CONTRACT_TYPE
+; 
+
+-- DAYS_TERMINATION, DAYS_FIRST_DUE, DAYS_LAST_DUE, DAYS_FIRST_DRAWING, NFLAG_INSURED_ON_APPROVAL, DAYS_LAST_DUE_1ST_VERSION : All null at same rows
+-- majority of those nulls being cancelled, rejected, not offered ones so no dates
+-- a minority of them (5%) are because of approved and contrastly in those small percentage cash loans have highest missing nulls which is opposite to expected
+-- nulls for a revovling loans as there will be no fixed terms
+-- genuine nulls need to handle them
+
+select pa.NAME_CONTRACT_STATUS, count(*) from main.previous_application pa
+where AMT_GOODS_PRICE is null
+and pa.NAME_PORTFOLIO in ('XNA')
+group by pa.NAME_CONTRACT_STATUS  
+;
+
+-- AMT_GOODS_PRICE(23%) nulls for clearly structural reasons, null for non goods related loans(cash, cards etc), even if a consumer loan is involved they
+-- either cancelled or rejected or other
+-- genuine nulls, need to handle
+
+select pa.NAME_CONTRACT_TYPE ,
+	   pa.NAME_CONTRACT_STATUS ,
+	   count(*) as count_app,
+	   round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.previous_application pa
+where pa.CNT_PAYMENT  is NULL
+group by pa.NAME_CONTRACT_TYPE  , pa.NAME_CONTRACT_STATUS 
+;
+
+select * from main.previous_application pa
+where NAME_CONTRACT_TYPE   in ('Consumer loans', 'Cash loans')
+and NAME_CONTRACT_STATUS = 'Approved'
+and AMT_ANNUITY is null
+;
+
+select * from main.previous_application pa
+where NAME_PRODUCT_TYPE = 'XNA'
+;
+
+-- AMT_ANNUITY(22.29%), CNT_PAYMENT(22.29%) - structural null values with little bit exceptions
+-- Majority of them are cancelled or rejecte dexcept 8 cases(approved in cash loans, consumer loans) for which amt_annuity should be there but not there
+-- genuine nulls (can be deleted)
+-- for cnt_payment 5 are pecuilar cases (1 is refused so can be leave), remaing 4 are from above amt_annuity ones where for cash loans cnt_payment is null
+-- and also amt_annuity both are nulls
+-- but for revolving loans, remaing (4) amt_annuity is null but cnt_payment is not null
+-- need to handle them(removal an option)
+
+select * from main.previous_application pa 
+where pa.PRODUCT_COMBINATION is null
+;
+
+-- PRODUCT_COMBINATION (0.02%) -- systematic null values, can be remnoved because for these rows majority of the important info is null or unknown, safely be removed
+
+
+-- seeing anaomlies in catgorical columns
+select column_name, min, max, approx_unique, null_percentage 
+from "temp".main.previous_application_summary
+where column_type = 'VARCHAR'
+;
+
+-- checking for anamolies in categorical columns
+select category,
+	   sub_category,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by category), 2) as pct
+from main.previous_application pa   
+unpivot include nulls (
+sub_category 
+FOR category in (
+	NAME_CONTRACT_TYPE,
+	WEEKDAY_APPR_PROCESS_START,
+	FLAG_LAST_APPL_PER_CONTRACT,
+	NAME_CASH_LOAN_PURPOSE,
+	NAME_CONTRACT_STATUS,
+	NAME_PAYMENT_TYPE,
+	CODE_REJECT_REASON,
+	NAME_TYPE_SUITE,
+	NAME_CLIENT_TYPE,
+	NAME_GOODS_CATEGORY,
+	NAME_PORTFOLIO,
+	NAME_PRODUCT_TYPE,
+	CHANNEL_TYPE,
+	NAME_SELLER_INDUSTRY,
+	NAME_YIELD_GROUP,
+	PRODUCT_COMBINATION
+)
+)
+group by category, sub_category
+order by category, total_rows desc
+;
+
+-- subcatogies in status, reject _reason
+select pa.NAME_CONTRACT_STATUS,
+	   pa.CODE_REJECT_REASON,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by pa.name_contract_status), 2) as pct
+from main.previous_application pa
+group by pa.NAME_CONTRACT_STATUS , pa.CODE_REJECT_REASON 
+order by pa.NAME_CONTRACT_STATUS, total_rows desc
+;
+
+-- The thing is XAP(code_reject_reason) means not_applicable -> majorly not for refused and unused offer, but an exception we got (1 case), can be replaced with some other 
+-- thing for cosnsitency
+select * from main.previous_application pa
+where pa.NAME_CONTRACT_STATUS = 'Approved'
+and pa.CODE_REJECT_REASON = 'XNA'
+;
+-- XAN is not known, which should not be there for approved, cancelled and even rejected(but for approved 8 exceptions which can be changed to XAP for consitenct)
+-- for refused exceptions are there
+
+
+select *
+from main.previous_application pa
+where NAME_CASH_LOAN_PURPOSE = 'XNA'
+--and NAME_CONTRACT_TYPE <> 'Cash loans'
+;
+
+-- All XAP values in NAME_CASH_LOAN_PURPOSE are not for cash loans
+-- All XAN values in NAME_CASH_LOAN_PURPOSE don't have any pattern, it simply means not known
+
+select pa.NAME_CONTRACT_TYPE ,
+	   pa.NAME_CONTRACT_STATUS,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by pa.NAME_CONTRACT_TYPE ), 2) as pct
+from main.previous_application pa
+where NAME_CLIENT_TYPE  = 'XNA'
+group by NAME_CONTRACT_TYPE, pa.NAME_CONTRACT_STATUS
+order by NAME_CONTRACT_TYPE 
+;
+
+-- All XNA (NAME_CLIENT_TYPE) genuinely doens't have any pattern
+
+select * from main.previous_application pa
+where NAME_CONTRACT_TYPE = 'XNA'
+;
+
+-- All XNA(NAME_CONTRACT_TYPE) are genuinely nulls, majority of those values of other columns also either unknown or XNA and mainly amt_credit and all are zero
+-- can be removed safely
+
+select * from main.previous_application pa
+where pa.NAME_GOODS_CATEGORY = 'XNA'
+and NAME_CONTRACT_TYPE = 'Consumer loans'
+and NAME_CONTRACT_STATUS = 'Approved'
+;
+
+-- All XNA(goods_name) are valid(90% +) because they are cash loans or revolving loans which doesn't have any goods
+-- remaining 10 % , majority of them are rejcted or cancelled , only some 508 applications(consumer + approved) has xna split between both pos and cars for portfolio similar
+
+select pa.NAME_CONTRACT_STATUS,
+	   pa.NAME_CONTRACT_TYPE,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by pa.NAME_CONTRACT_STATUS ), 2) as pct
+from main.previous_application pa
+where NAME_PAYMENT_TYPE = 'XNA'
+group by pa.NAME_CONTRACT_STATUS, pa.NAME_CONTRACT_TYPE 
+order by pa.NAME_CONTRACT_STATUS
+;
+
+select * from main.previous_application pa 
+where pa.NAME_PAYMENT_TYPE = 'XNA'
+;
+
+-- XNA (NAME_PAYMENT_TYPE) doesn't have any pattern, it has all 3 involved approved, canelled and all
+
+select * from main.previous_application pa
+where pa.NAME_PORTFOLIO = 'XNA'
+and pa.NAME_CONTRACT_STATUS = 'Approved'
+;
+
+-- XNA(NAME_PORTFOLIO) are all not apporved cases (except 4 same as from amt_annuity and cnt_amt) cases
+
+select pa.NAME_CONTRACT_STATUS,
+	   pa.NAME_CONTRACT_TYPE,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by pa.NAME_CONTRACT_STATUS ), 2) as pct 
+from main.previous_application pa
+where pa.NAME_PRODUCT_TYPE = 'XNA'
+--and pa.NAME_CONTRACT_STATUS = 'Approved'
+group by pa.NAME_CONTRACT_STATUS, pa.NAME_CONTRACT_TYPE
+order by pa.NAME_CONTRACT_STATUS
+;
+
+-- XNA(NAME_PRODUCT_TYPE) don'thave any patterns
+
+
+select  pa.NAME_CONTRACT_TYPE,
+		pa.NAME_CONTRACT_STATUS,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(partition by pa.NAME_CONTRACT_TYPE ), 2) as pct 
+from main.previous_application pa
+where NAME_SELLER_INDUSTRY = 'XNA'
+group by pa.NAME_CONTRACT_TYPE, pa.NAME_CONTRACT_STATUS
+order by pa.NAME_CONTRACT_TYPE
+;
+
+-- XNA(NAME_SELLER_INDUSTRY) majority of them are coming because of cash and revoling loans, very mniority are coming from consumer loans that too with varied in all decisions
+
+select pa.NAME_CONTRACT_TYPE,
+	   count(*) as total_rows,
+	   round(100 * count(*) / sum(count(*)) over(), 2) as pct
+from main.previous_application pa
+where NAME_YIELD_GROUP = 'XNA'
+and NAME_CONTRACT_STATUS = 'Approved'
+group by NAME_CONTRACT_TYPE  
+order by total_rows desc
+;
+
+select * from main.previous_application pa
+where pa.NAME_CONTRACT_STATUS = 'Approved'
+and NAME_YIELD_GROUP = 'XNA'
+and NAME_CONTRACT_TYPE = 'Cash loans'
+;
+
+-- XNA(NAME_YIELD_GROUP) majority of them are coming from not approved cases(19%)
+-- In the approved cases, except 4 cash loans(same as cnt_amount), remaining all are revolving loans because for them yield will be unknown
+
+
+-- seeing anaomlies in numerical columns
+select column_name, min, q25, q50, q75, max, approx_unique, null_percentage 
+from "temp".main.previous_application_summary
+where column_type <> 'VARCHAR'
+;
+
+-- finding outliers count
+-- outlier count
+ALTER TABLE temp.main.previous_application_summary
+ALTER COLUMN q25 set data type integer
+;
+
+ALTER TABLE temp.main.previous_application_summary
+ALTER COLUMN q75 set data type integer
+;
+
+with base as(
+select column_name,
+	   (q25 - 1.5 * (q75 - q25)) as lower_bound,
+	   (q75 + 1.5 * (q75 - q25)) as upper_bound
+from "temp".main.previous_application_summary
+where column_type <> 'VARCHAR'
+),
+base2 as(
+select column_name,
+	   column_value
+from main.previous_application 
+unpivot include nulls(
+column_value 
+for column_name in(
+	AMT_ANNUITY,
+	AMT_APPLICATION,
+	AMT_CREDIT,
+	AMT_DOWN_PAYMENT,
+	AMT_GOODS_PRICE,
+	RATE_DOWN_PAYMENT,
+	RATE_INTEREST_PRIMARY,
+	RATE_INTEREST_PRIVILEGED,
+	DAYS_DECISION,
+	CNT_PAYMENT,
+	DAYS_FIRST_DRAWING,
+	DAYS_FIRST_DUE,
+	DAYS_LAST_DUE_1ST_VERSION,
+	DAYS_LAST_DUE,
+	NFLAG_INSURED_ON_APPROVAL)
+	)
+),
+base3 as(
+select b2.column_name,
+	   b2.column_value,
+	   b.lower_bound,
+	   b.upper_bound 
+from base2 b2
+left join base b
+on b.column_name = b2.column_name
+)
+select column_name,
+	   MAX(lower_bound) as lower_bound,
+	   MAX(upper_bound) as upper_bound,
+	   sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) as outlier_count,
+	   round(100 * sum(case when column_value < lower_bound or column_value > upper_bound then 1 else 0 end) / count(*), 2) as pct
+from base3
+group by column_name
+order by pct desc
+;
+
+-- one outlier here for RATE_DOWN_PAYMEN (irrelevant or wrong row maybe, assumption sign maybe +ve)
+select * from main.previous_application pa
+where pa.RATE_DOWN_PAYMENT = -1.4978763414307847e-05
+;
+
+-- another outlier
+select * from main.previous_application pa
+where pa.RATE_DOWN_PAYMENT = 1
+;
+
+-- another outlier
+select * from main.previous_application pa
+where pa.RATE_DOWN_PAYMENT <0
+;
+
+select * from main.previous_application pa
+where pa.RATE_DOWN_PAYMENT > 0
+and NAME_CONTRACT_TYPE <> 'Consumer loans'
+;
+
+-- above outliers are only for revolving loans who has xsell, maybe for some particualr reasons, because for revolving loans in general RATE_DOWN_PAYMENT = 0,
+-- remaining rows with RATE_DOWN_PAYMENT >0  is expected
+
+select * from main.previous_application pa 
+where DAYS_LAST_DUE_1ST_VERSION   = 365243.0
+and NAME_CONTRACT_TYPE <> 'Revolving loans'
+--and DAYS_TERMINATION  <> 365243.0
+;
+
+-- a little bit of patch work is there we will do later
+
+
+
+
 
 
 
