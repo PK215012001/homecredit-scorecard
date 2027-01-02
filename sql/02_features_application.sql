@@ -149,7 +149,7 @@ order by pct desc
 
 -- checking employment_age_ratio
 create or replace table main.feat_application_train as
-select round(fat.employment_years / nullif(fat.age_years, 0), 2) as 'employment_age_ratio'
+select *, round(fat.employment_years / nullif(fat.age_years, 0), 2) as 'employment_age_ratio'
 from main.feat_application_train fat
 ;
 
@@ -160,4 +160,106 @@ select min(employment_age_ratio) as min_ratio,
 	   median(employment_age_ratio) as avg_ratio
 from main.feat_application_train fat
 ;
+
+
+-- creating a new column named income_per_family_member
+create or replace table main.feat_application_train as
+select *,
+	   round(amt_income_total / nullif(cnt_fam_members, 0), 2) as income_per_family_member
+from main.feat_application_train
+;
+	
+select * from main.feat_application_train fat
+;
+
+-- creating new columns from ext_sources
+create or replace table main.feat_application_train as
+select *,
+		round(list_avg([ext_source_1, ext_source_2, ext_source_3]), 2) as ext_source_mean,
+		round(list_min([ext_source_1, ext_source_2, ext_source_3]), 2) as ext_source_min,
+		round(list_max([ext_source_1, ext_source_2, ext_source_3]), 2) as ext_source_max,
+		list_count([ext_source_1, ext_source_2, ext_source_3]) as ext_source_count
+from main.feat_application_train
+;
+ -- sanity checks
+with base as(
+select (case when fat.ext_source_mean < 0 or fat.ext_source_mean > 1 then 1 else 0 end) as mean_aom,
+	   (case when fat.ext_source_min < 0 or fat.ext_source_min > 1 then 1 else 0 end) as min_anom,
+	   (case when fat.ext_source_max < 0 or fat.ext_source_max > 1 then 1 else 0 end) as max_anom,
+	   (case when fat.ext_source_count = 0 and fat.ext_source_mean is not null and fat.ext_source_min is not null and fat.ext_source_max is not null then 1 else 0 end) as count_anom
+from main.feat_application_train fat
+)
+select * from base
+where mean_aom = 1
+or min_anom = 1
+or max_anom = 1
+or base.count_anom = 1
+;
+
+
+-- combining all conact related columns
+create or replace table main.feat_application_train as
+select * exclude (FLAG_MOBIL, FLAG_WORK_PHONE, FLAG_CONT_MOBILE, FLAG_PHONE, FLAG_EMAIL, FLAG_EMP_PHONE),
+	   (FLAG_MOBIL + FLAG_WORK_PHONE + FLAG_CONT_MOBILE + FLAG_PHONE + FLAG_EMAIL + FLAG_EMP_PHONE) as total_connected_flags
+from main.feat_application_train
+;
+
+-- checking anamolies
+with base as (
+select (case when fat.total_connected_flags < 0 or fat.total_connected_flags > 6 then 1 else 0 end) as connected_anom
+from main.feat_application_train fat
+)
+select * from base
+where base.connected_anom = 1
+;
+
+
+-- combining all documents one
+create or replace table main.feat_application_train as
+select * exclude(FLAG_DOCUMENT_2, FLAG_DOCUMENT_3, FLAG_DOCUMENT_4, FLAG_DOCUMENT_5, FLAG_DOCUMENT_6, FLAG_DOCUMENT_7, FLAG_DOCUMENT_8, FLAG_DOCUMENT_9, FLAG_DOCUMENT_10,
+				 FLAG_DOCUMENT_11, FLAG_DOCUMENT_12, FLAG_DOCUMENT_13, FLAG_DOCUMENT_14, FLAG_DOCUMENT_15, FLAG_DOCUMENT_16, FLAG_DOCUMENT_17, FLAG_DOCUMENT_18,
+				 FLAG_DOCUMENT_19, FLAG_DOCUMENT_20, FLAG_DOCUMENT_21),
+	   (FLAG_DOCUMENT_2 + FLAG_DOCUMENT_3 + FLAG_DOCUMENT_4 + FLAG_DOCUMENT_5 + FLAG_DOCUMENT_6 + FLAG_DOCUMENT_7 + FLAG_DOCUMENT_8 + FLAG_DOCUMENT_9 + FLAG_DOCUMENT_10 +
+				 FLAG_DOCUMENT_11 + FLAG_DOCUMENT_12 + FLAG_DOCUMENT_13 + FLAG_DOCUMENT_14 + FLAG_DOCUMENT_15 + FLAG_DOCUMENT_16 + FLAG_DOCUMENT_17 + FLAG_DOCUMENT_18 +
+				 FLAG_DOCUMENT_19 + FLAG_DOCUMENT_20 + FLAG_DOCUMENT_21) as total_documents_flags
+from main.feat_application_train 
+;
+
+-- anamoly checking
+with base as(
+select (case when total_documents_flags < 0 or total_documents_flags > 21 then 1 else 0 end) as document_anom
+from main.feat_application_train fat
+)
+select * from base
+where base.document_anom = 1
+;
+
+
+
+-- now adding social_default_rate_30 and social_default_rate_60
+create or replace table main.feat_application_train as
+select *,
+	   round(DEF_30_CNT_SOCIAL_CIRCLE / nullif(OBS_30_CNT_SOCIAL_CIRCLE, 0), 2) as social_default_rate_30,
+	   round(DEF_60_CNT_SOCIAL_CIRCLE / nullif(OBS_60_CNT_SOCIAL_CIRCLE, 0), 2) as social_default_rate_60,
+from main.feat_application_train
+;
+
+with base as(
+select (case when fat.social_default_rate_30 < 0 or fat.social_default_rate_30 > 1 then 1 else 0 end) as def_30_anom,
+	   (case when fat.social_default_rate_60 < 0 or fat.social_default_rate_60 > 1 then 1 else 0 end) as def_60_anom,
+from main.feat_application_train fat
+)
+select * from base
+where base.def_30_anom = 1
+or base.def_60_anom = 1
+;
+
+SELECT count(*) from main.application_train t
+;
+
+select count(*) from main.feat_application_train fat
+;
+
 		
+
+
